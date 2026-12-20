@@ -1,4 +1,3 @@
-
 trigger:
   branches:
     include:
@@ -12,6 +11,8 @@ variables:
   webAppName: "webapps-20261220"
   resourceGroup: "passApp"
   azureServiceConnection: "sc-webapps-20261220"
+  # Unique version per pipeline run — changes on every push to main
+  appVersion: "$(Build.BuildId)"
 
 stages:
 - stage: Test
@@ -49,7 +50,7 @@ stages:
         replaceExistingArchive: true
 
     - task: AzureCLI@2
-      displayName: Deploy to existing Azure App Service
+      displayName: Configure App Service (version + startup)
       inputs:
         azureSubscription: "$(azureServiceConnection)"
         scriptType: bash
@@ -65,11 +66,13 @@ stages:
             --query "{Name:name, State:state, Host:defaultHostName}" \
             --output table
 
-          echo "Enabling Python build during deployment..."
+          echo "Setting App Service configuration (build + startup + version)..."
           az webapp config appsettings set \
             --resource-group "$(resourceGroup)" \
             --name "$(webAppName)" \
-            --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true
+            --settings \
+              SCM_DO_BUILD_DURING_DEPLOYMENT=true \
+              APP_VERSION="$(appVersion)"
 
           echo "Setting Flask startup command..."
           az webapp config set \
@@ -77,11 +80,17 @@ stages:
             --name "$(webAppName)" \
             --startup-file "gunicorn --bind=0.0.0.0 --timeout 600 app:app"
 
-          echo "Deploying ZIP package..."
+    - task: AzureCLI@2
+      displayName: Deploy ZIP package
+      inputs:
+        azureSubscription: "$(azureServiceConnection)"
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          echo "Deploying ZIP package (version $(appVersion))..."
           az webapp deploy \
             --resource-group "$(resourceGroup)" \
             --name "$(webAppName)" \
             --src-path "$(Build.ArtifactStagingDirectory)/app.zip" \
             --type zip
-
-          echo "Deployment completed."
+          echo "Deployment completed. Version: $(appVersion)"
