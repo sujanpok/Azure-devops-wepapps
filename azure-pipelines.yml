@@ -1,3 +1,4 @@
+
 trigger:
   branches:
     include:
@@ -9,6 +10,7 @@ pool:
 variables:
   pythonVersion: "3.11"
   webAppName: "webapps-20261220"
+  resourceGroup: "passApp"
   azureServiceConnection: "sc-webapps-20261220"
 
 stages:
@@ -38,6 +40,7 @@ stages:
   - job: DeployWebApp
     steps:
     - task: ArchiveFiles@2
+      displayName: Create deployment ZIP
       inputs:
         rootFolderOrFile: "$(Build.SourcesDirectory)"
         includeRootFolder: false
@@ -45,10 +48,40 @@ stages:
         archiveFile: "$(Build.ArtifactStagingDirectory)/app.zip"
         replaceExistingArchive: true
 
-    - task: AzureWebApp@1
+    - task: AzureCLI@2
+      displayName: Deploy to existing Azure App Service
       inputs:
         azureSubscription: "$(azureServiceConnection)"
-        appType: webAppLinux
-        appName: "$(webAppName)"
-        package: "$(Build.ArtifactStagingDirectory)/app.zip"
-        startUpCommand: "gunicorn --bind=0.0.0.0 --timeout 600 app:app"
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          echo "Checking Azure subscription..."
+          az account show --output table
+
+          echo "Checking existing App Service..."
+          az webapp show \
+            --resource-group "$(resourceGroup)" \
+            --name "$(webAppName)" \
+            --query "{Name:name, State:state, Host:defaultHostName}" \
+            --output table
+
+          echo "Enabling Python build during deployment..."
+          az webapp config appsettings set \
+            --resource-group "$(resourceGroup)" \
+            --name "$(webAppName)" \
+            --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true
+
+          echo "Setting Flask startup command..."
+          az webapp config set \
+            --resource-group "$(resourceGroup)" \
+            --name "$(webAppName)" \
+            --startup-file "gunicorn --bind=0.0.0.0 --timeout 600 app:app"
+
+          echo "Deploying ZIP package..."
+          az webapp deploy \
+            --resource-group "$(resourceGroup)" \
+            --name "$(webAppName)" \
+            --src-path "$(Build.ArtifactStagingDirectory)/app.zip" \
+            --type zip
+
+          echo "Deployment completed."
