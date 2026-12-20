@@ -1,0 +1,54 @@
+﻿trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  pythonVersion: "3.11"
+  webAppName: "webapps-20261220"
+  azureServiceConnection: "sc-webapps-20261220"
+
+stages:
+- stage: Test
+  displayName: Build and Test
+  jobs:
+  - job: PythonTests
+    steps:
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: "$(pythonVersion)"
+
+    - script: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+      displayName: Install dependencies
+
+    - script: |
+        python -m pytest -q
+      displayName: Run tests
+
+- stage: Deploy
+  displayName: Deploy to Azure
+  dependsOn: Test
+  condition: succeeded()
+  jobs:
+  - job: DeployWebApp
+    steps:
+    - task: ArchiveFiles@2
+      inputs:
+        rootFolderOrFile: "$(Build.SourcesDirectory)"
+        includeRootFolder: false
+        archiveType: zip
+        archiveFile: "$(Build.ArtifactStagingDirectory)/app.zip"
+        replaceExistingArchive: true
+
+    - task: AzureWebApp@1
+      inputs:
+        azureSubscription: "$(azureServiceConnection)"
+        appType: webAppLinux
+        appName: "$(webAppName)"
+        package: "$(Build.ArtifactStagingDirectory)/app.zip"
+        startUpCommand: "gunicorn --bind=0.0.0.0 --timeout 600 app:app"
